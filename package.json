@@ -1,0 +1,13 @@
+{
+  "name": "telegram-journaling-bot",
+  "version": "1.0.0",
+  "description": "Telegram journaling bot on Vercel",
+  "main": "api/webhook.js",
+  "dependencies": {
+    "google-auth-library": "^9.0.0",
+    "google-spreadsheet": "^4.1.2"
+  },
+  "engines": {
+    "node": "20"
+  }
+}
