@@ -14,24 +14,34 @@ const NOTION_DB_ID = process.env.NOTION_DB_ID;
 // Google Sheets authentication
 let serviceAccountAuth;
 try {
+  // Decode private key if it's base64 encoded, otherwise use as-is
+  let privateKey;
+  if (process.env.GOOGLE_PRIVATE_KEY_BASE64) {
+    privateKey = Buffer.from(process.env.GOOGLE_PRIVATE_KEY_BASE64, 'base64').toString('utf8');
+  } else {
+    privateKey = process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n');
+  }
+
   serviceAccountAuth = new JWT({
     email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-    key: process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    key: privateKey,
     scopes: ['https://www.googleapis.com/auth/spreadsheets'],
   });
 } catch (error) {
   console.error('Auth setup error:', error);
+  console.error('Error details:', error.message);
 }
 
 // Main webhook handler
 module.exports = async (req, res) => {
-  // CRITICAL: Return 200 OK immediately to prevent Telegram timeout
-  res.status(200).json({ ok: true });
-
   const startTime = Date.now();
 
   try {
     console.log('[DEBUG] Webhook received at', new Date().toISOString());
+    console.log('[DEBUG] Request body:', JSON.stringify(req.body));
+
+    // CRITICAL: Return 200 OK immediately to prevent Telegram timeout
+    res.status(200).json({ ok: true });
 
     const update = req.body;
     const message = update?.message;
