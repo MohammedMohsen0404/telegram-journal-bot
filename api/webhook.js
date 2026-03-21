@@ -40,14 +40,12 @@ module.exports = async (req, res) => {
     console.log('[DEBUG] Webhook received at', new Date().toISOString());
     console.log('[DEBUG] Request body:', JSON.stringify(req.body));
 
-    // CRITICAL: Return 200 OK immediately to prevent Telegram timeout
-    res.status(200).json({ ok: true });
-
     const update = req.body;
     const message = update?.message;
 
     if (!message) {
       console.log('[DEBUG] No message in update');
+      res.status(200).json({ ok: true });
       return;
     }
 
@@ -56,25 +54,62 @@ module.exports = async (req, res) => {
     // Handle /finishday command
     if (message.text === '/finishday') {
       console.log('[DEBUG] /finishday command received');
+      // Send response before processing to avoid timeout
+      res.status(200).json({ ok: true });
       await processDay(message.chat.id);
       console.log('[DEBUG] /finishday processed in', Date.now() - startTime, 'ms');
       return;
     }
 
     // Save message to buffer
+    console.log('[DEBUG] About to call saveToBuffer...');
     await saveToBuffer(message);
+    console.log('[DEBUG] saveToBuffer completed');
     console.log('[DEBUG] Total time:', Date.now() - startTime, 'ms');
+
+    // CRITICAL: Return 200 OK after processing to ensure logs are captured
+    res.status(200).json({ ok: true });
 
   } catch (error) {
     console.error('[ERROR] Webhook failed:', error.message);
+    console.error('[ERROR] Stack trace:', error.stack);
+    res.status(200).json({ ok: true }); // Still return 200 to prevent Telegram retries
   }
 };
 
 async function saveToBuffer(message) {
   try {
+    console.log('[DEBUG] saveToBuffer starting...');
+    console.log('[DEBUG] SPREADSHEET_ID:', SPREADSHEET_ID ? 'SET' : 'MISSING');
+    console.log('[DEBUG] Auth object exists:', !!serviceAccountAuth);
+    console.log('[DEBUG] Message text:', message.text);
+
+    if (!serviceAccountAuth) {
+      console.error('[ERROR] serviceAccountAuth is not initialized!');
+      return;
+    }
+
+    if (!SPREADSHEET_ID) {
+      console.error('[ERROR] SPREADSHEET_ID environment variable is missing!');
+      return;
+    }
+
+    console.log('[DEBUG] Creating GoogleSpreadsheet instance...');
     const doc = new GoogleSpreadsheet(SPREADSHEET_ID, serviceAccountAuth);
+    console.log('[DEBUG] GoogleSpreadsheet created successfully');
+
+    console.log('[DEBUG] Loading document info...');
     await doc.loadInfo();
+    console.log('[DEBUG] Document loaded. Title:', doc.title);
+    console.log('[DEBUG] Available sheets:', Object.keys(doc.sheetsByTitle).join(', '));
+
     const sheet = doc.sheetsByTitle['Buffer'];
+    console.log('[DEBUG] Sheet found:', !!sheet);
+
+    if (!sheet) {
+      console.error('[ERROR] Buffer sheet not found! Available sheets:', Object.keys(doc.sheetsByTitle));
+      return;
+    }
 
     const timestamp = new Date().toISOString();
     const messageId = message.message_id;
@@ -92,10 +127,13 @@ async function saveToBuffer(message) {
     if (message.text && message.text !== '/finishday') {
       row.type = 'text';
       row.content = message.text;
+      console.log('[DEBUG] Prepared text row:', JSON.stringify(row));
+      console.log('[DEBUG] Calling sheet.addRow...');
       await sheet.addRow(row);
-      console.log('[SUCCESS] Text message saved');
+      console.log('[SUCCESS] Text message saved to sheet');
 
     } else if (message.voice) {
+      console.log('[DEBUG] Processing voice message...');
       const fileUrl = await getFileUrl(message.voice.file_id);
       row.type = 'voice';
       row.file_url = fileUrl;
@@ -103,15 +141,22 @@ async function saveToBuffer(message) {
       console.log('[SUCCESS] Voice message saved');
 
     } else if (message.photo?.length > 0) {
+      console.log('[DEBUG] Processing image message...');
       const photo = message.photo[message.photo.length - 1];
       const fileUrl = await getFileUrl(photo.file_id);
       row.type = 'image';
       row.file_url = fileUrl;
       await sheet.addRow(row);
       console.log('[SUCCESS] Image message saved');
+    } else {
+      console.log('[DEBUG] Message type not recognized, skipping');
     }
   } catch (error) {
-    console.error('[ERROR] saveToBuffer failed:', error.message);
+    console.error('[ERROR] saveToBuffer failed at:', error.message);
+    console.error('[ERROR] Error name:', error.name);
+    console.error('[ERROR] Full error object:', JSON.stringify(error, Object.getOwnPropertyNames(error)));
+    console.error('[ERROR] Stack:', error.stack);
+    throw error; // Re-throw to ensure it's logged in main handler
   }
 }
 
